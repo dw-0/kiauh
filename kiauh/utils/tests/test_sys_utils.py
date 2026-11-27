@@ -814,9 +814,29 @@ class TestFedoraSupport:
     def test_translate_packages_for_fedora(self, monkeypatch) -> None:
         monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
         result = translate_packages_for_distro(
-            ["build-essential", "dpkg-dev", "python3-dev", "git", "pkg-config"]
+            [
+                "build-essential",
+                "dpkg-dev",
+                "stm32flash",
+                "python3-dev",
+                "git",
+                "pkg-config",
+                "packagekit",
+                "iproute2",
+                "wireless-tools",
+            ]
         )
-        assert result == ["gcc", "gcc-c++", "make", "python3-devel", "git", "pkgconf-pkg-config"]
+        assert result == [
+            "gcc",
+            "gcc-c++",
+            "make",
+            "python3-devel",
+            "git",
+            "pkgconf-pkg-config",
+            "PackageKit",
+            "iproute",
+            "iw",
+        ]
 
     def test_update_system_package_lists_fedora(self, monkeypatch) -> None:
         monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
