@@ -49,7 +49,11 @@ class FluiddData(BaseWebClient):
     download_url: str | None = None
 
     def __post_init__(self):
-        from components.webui_client.client_utils import get_download_url
+        from components.webui_client.client_utils import (
+            get_download_url,
+            get_nginx_config_path,
+        )
 
+        self.nginx_config = get_nginx_config_path(self.name)
         self.client_config = FluiddConfigWeb()
         self.download_url = get_download_url(self.BASE_DL_URL, self)

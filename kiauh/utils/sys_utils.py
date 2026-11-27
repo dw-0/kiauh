@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from subprocess import DEVNULL, PIPE, CalledProcessError, Popen
-from typing import List, Literal, Set, Tuple
+from typing import Dict, Iterable, List, Literal, Set, Tuple
 
 from core import backends
 from core.constants import SYSTEMD
@@ -296,6 +296,111 @@ def install_python_packages(target: Path, packages: List[str]) -> None:
         raise VenvCreationFailedException(log)
 
 
+FEDORA_DISTRO_IDS = {
+    "fedora",
+    "rhel",
+    "centos",
+    "rocky",
+    "almalinux",
+    "nobara",
+    "ultramarine",
+    "bazzite",
+}
+
+DEBIAN_TO_FEDORA_PKG_MAP: Dict[str, List[str]] = {
+    "build-essential": ["gcc", "gcc-c++", "make"],
+    "dpkg-dev": [],
+    "python3-dev": ["python3-devel"],
+    "python3-all-dev": ["python3-devel"],
+    "virtualenv": ["python3-virtualenv"],
+    "libffi-dev": ["libffi-devel"],
+    "libncurses-dev": ["ncurses-devel"],
+    "libncurses5-dev": ["ncurses-devel"],
+    "libusb-dev": ["libusb-compat-0.1-devel"],
+    "libusb-1.0": ["libusb1-devel"],
+    "libusb-1.0-0": ["libusb1"],
+    "libusb-1.0-0-dev": ["libusb1-devel"],
+    "libnewlib-arm-none-eabi": ["arm-none-eabi-newlib"],
+    "gcc-arm-none-eabi": ["arm-none-eabi-gcc-cs"],
+    "binutils-arm-none-eabi": ["arm-none-eabi-binutils-cs"],
+    "gcc-avr": ["avr-gcc"],
+    "binutils-avr": ["avr-binutils"],
+    "pkg-config": ["pkgconf-pkg-config"],
+    "libopenblas-dev": ["openblas-devel"],
+    "avahi-daemon": ["avahi"],
+    "libjpeg-dev": ["libjpeg-turbo-devel"],
+    "libjpeg8-dev": ["libjpeg-turbo-devel"],
+    "zlib1g-dev": ["zlib-devel"],
+    "libssl-dev": ["openssl-devel"],
+    "libcurl4-openssl-dev": ["libcurl-devel"],
+    "liblmdb-dev": ["lmdb-devel"],
+    "libopenjp2-7": ["openjpeg2"],
+    "libsodium23": ["libsodium"],
+    "libyaml-dev": ["libyaml-devel"],
+    "gpiod": ["libgpiod-utils"],
+    "libgpiod-dev": ["libgpiod-devel"],
+    "python3-gpiod": ["python3-libgpiod"],
+    "libnss-mdns": ["nss-mdns"],
+}
+
+
+def get_distro_family() -> Literal["debian", "fedora"]:
+    """
+    Determine whether the current Linux distribution is Debian-based or Fedora-based
+    by inspecting ``/etc/os-release``. Defaults to ``"debian"`` if unknown.
+    """
+    os_release = Path("/etc/os-release")
+    if not os_release.is_file():
+        return "debian"
+
+    try:
+        content = os_release.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return "debian"
+
+    distro_id = ""
+    id_like: List[str] = []
+    for line in content.splitlines():
+        if line.startswith("ID="):
+            distro_id = line.split("=", 1)[1].strip().strip("\"'").lower()
+        elif line.startswith("ID_LIKE="):
+            id_like = line.split("=", 1)[1].strip().strip("\"'").lower().split()
+
+    if distro_id in FEDORA_DISTRO_IDS or any(
+        alias in FEDORA_DISTRO_IDS for alias in id_like
+    ):
+        return "fedora"
+
+    return "debian"
+
+
+def is_fedora() -> bool:
+    """Return True if running on Fedora or a Fedora-derived distribution."""
+    return get_distro_family() == "fedora"
+
+
+def translate_packages_for_distro(packages: Iterable[str]) -> List[str]:
+    """
+    Translate Debian package names to Fedora RPM package names when running on
+    Fedora; returns the original package list (deduplicated, order-preserving)
+    on Debian-based systems.
+    """
+    if not is_fedora():
+        return list(dict.fromkeys(packages))
+
+    translated: List[str] = []
+    for pkg in packages:
+        mapped = DEBIAN_TO_FEDORA_PKG_MAP.get(pkg)
+        if mapped is not None:
+            for item in mapped:
+                if item not in translated:
+                    translated.append(item)
+        elif pkg not in translated:
+            translated.append(pkg)
+
+    return translated
+
+
 def update_system_package_lists(silent: bool, rls_info_change=False) -> None:
     """
     Updates the systems package list |
@@ -303,11 +408,19 @@ def update_system_package_lists(silent: bool, rls_info_change=False) -> None:
     :param rls_info_change: Flag for "--allow-releaseinfo-change"
     :return: None
     """
+    fedora = is_fedora()
     cache_mtime: float = 0
-    cache_files: List[Path] = [
-        Path("/var/lib/apt/periodic/update-success-stamp"),
-        Path("/var/lib/apt/lists"),
-    ]
+    cache_files: List[Path] = (
+        [
+            Path("/var/cache/dnf"),
+            Path("/var/cache/libdnf5"),
+        ]
+        if fedora
+        else [
+            Path("/var/lib/apt/periodic/update-success-stamp"),
+            Path("/var/lib/apt/lists"),
+        ]
+    )
     for cache_file in cache_files:
         if cache_file.exists():
             cache_mtime = max(cache_mtime, os.path.getmtime(cache_file))
@@ -322,15 +435,23 @@ def update_system_package_lists(silent: bool, rls_info_change=False) -> None:
         Logger.print_status("Updating package list...")
 
     try:
-        command = ["sudo", "apt-get", "update"]
-        if rls_info_change:
-            command.append("--allow-releaseinfo-change")
+        if fedora:
+            command = ["sudo", "dnf", "makecache"]
+            result = run(command, stderr=PIPE, text=True)
+            if result.returncode != 0:
+                Logger.print_error(f"{result.stderr}", False)
+                Logger.print_error("Updating system package list failed!")
+                raise RuntimeError("Updating system package list failed!")
+        else:
+            command = ["sudo", "apt-get", "update"]
+            if rls_info_change:
+                command.append("--allow-releaseinfo-change")
 
-        result = run(command, stderr=PIPE, text=True)
-        if result.returncode != 0 or result.stderr:
-            Logger.print_error(f"{result.stderr}", False)
-            Logger.print_error("Updating system package list failed!")
-            raise RuntimeError("Updating system package list failed!")
+            result = run(command, stderr=PIPE, text=True)
+            if result.returncode != 0 or result.stderr:
+                Logger.print_error(f"{result.stderr}", False)
+                Logger.print_error("Updating system package list failed!")
+                raise RuntimeError("Updating system package list failed!")
 
         Logger.print_ok("System package list update successful!")
     except CalledProcessError as e:
@@ -343,10 +464,38 @@ def get_upgradable_packages() -> List[str]:
     Reads all system packages that can be upgraded.
     :return: A list of package names available for upgrade
     """
+    if is_fedora():
+        result = run(
+            ["dnf", "check-update", "-q"],
+            stdout=PIPE,
+            stderr=DEVNULL,
+            text=True,
+            encoding="utf-8",
+        )
+        # dnf check-update returns 0 when no updates, 100 when updates exist,
+        # and 1 on error.
+        if result.returncode not in (0, 100):
+            raise Exception(
+                f"Error reading upgradable packages: exit code {result.returncode}"
+            )
+        pkglist: List[str] = []
+        for line in result.stdout.splitlines():
+            stripped = line.strip()
+            if (
+                not stripped
+                or stripped.startswith("Obsoleting Packages")
+                or stripped.startswith("Security:")
+            ):
+                continue
+            parts = stripped.split()
+            if len(parts) >= 2 and "." in parts[0]:
+                pkglist.append(parts[0].rsplit(".", 1)[0])
+        return pkglist
+
     try:
         command = ["apt", "list", "--upgradable"]
         output: str = check_output(command, stderr=DEVNULL, text=True, encoding="utf-8")
-        pkglist: List[str] = []
+        pkglist = []
 
         for line in output.split("\n"):
             if "/" not in line:
@@ -365,7 +514,19 @@ def check_package_install(packages: Set[str]) -> List[str]:
     :param packages: List of strings of package names
     :return: A list containing the names of packages that are not installed
     """
-    not_installed = []
+    not_installed: List[str] = []
+    if is_fedora():
+        for package in translate_packages_for_distro(packages):
+            result = run(
+                ["rpm", "-q", "--whatprovides", package],
+                stdout=PIPE,
+                stderr=DEVNULL,
+                text=True,
+            )
+            if result.returncode != 0:
+                not_installed.append(package)
+        return not_installed
+
     for package in packages:
         command = ["dpkg-query", "-f'${Status}'", "--show", package]
         result = run(
@@ -387,9 +548,14 @@ def install_system_packages(packages: List[str]) -> None:
     :return: None
     """
     try:
-        command = ["sudo", "apt-get", "install", "-y"]
-        for pkg in packages:
-            command.append(pkg)
+        if is_fedora():
+            pkgs = translate_packages_for_distro(packages)
+            if not pkgs:
+                return
+            command = ["sudo", "dnf", "install", "-y", *pkgs]
+        else:
+            command = ["sudo", "apt-get", "install", "-y", *packages]
+
         run(command, stderr=PIPE, check=True)
 
         Logger.print_ok("Packages successfully installed.")
@@ -405,9 +571,11 @@ def upgrade_system_packages(packages: List[str]) -> None:
     :return: None
     """
     try:
-        command = ["sudo", "apt-get", "upgrade", "-y"]
-        for pkg in packages:
-            command.append(pkg)
+        if is_fedora():
+            command = ["sudo", "dnf", "upgrade", "-y", *packages]
+        else:
+            command = ["sudo", "apt-get", "upgrade", "-y", *packages]
+
         run(command, stderr=PIPE, check=True)
 
         Logger.print_ok("Packages successfully upgraded.")
@@ -495,6 +663,20 @@ def set_nginx_permissions() -> None:
         Logger.print_status("Granting NGINX the required permissions ...")
         run(["chmod", "og+x", Path.home()])
         Logger.print_ok("Permissions granted.")
+
+    if is_fedora() and shutil.which("getenforce"):
+        selinux_state = run(
+            ["getenforce"], stdout=PIPE, stderr=DEVNULL, text=True
+        ).stdout.strip()
+        if selinux_state in ("Enforcing", "Permissive"):
+            Logger.print_status("Configuring SELinux booleans for NGINX ...")
+            for boolean in ("httpd_can_network_connect", "httpd_read_user_content"):
+                run(
+                    ["sudo", "setsebool", "-P", boolean, "1"],
+                    stderr=PIPE,
+                    check=False,
+                )
+            Logger.print_ok("SELinux permissions configured.")
 
 
 def cmd_sysctl_service(name: str, action: SysCtlServiceAction) -> None:

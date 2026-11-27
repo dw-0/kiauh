@@ -34,6 +34,7 @@ from utils.common import check_install_dependencies, get_install_status
 from utils.instance_utils import get_instances
 from utils.sys_utils import (
     get_ipv4_addr,
+    is_fedora,
     parse_packages_from_file,
 )
 
@@ -53,6 +54,11 @@ def install_moonraker_packages() -> None:
         parser = SysDepsParser()
         sysdeps = load_sysdeps_json(MOONRAKER_DEPS_JSON_FILE)
         moonraker_deps.extend(parser.parse_dependencies(sysdeps))
+        if not moonraker_deps and is_fedora():
+            debian_parser = SysDepsParser(
+                {"distro_id": "debian", "distro_version": "12", "aliases": []}
+            )
+            moonraker_deps.extend(debian_parser.parse_dependencies(sysdeps))
 
     elif MOONRAKER_INSTALL_SCRIPT.exists():
         Logger.print_warn(f"{MOONRAKER_DEPS_JSON_FILE.name} not found!")

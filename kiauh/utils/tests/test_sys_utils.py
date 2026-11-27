@@ -28,7 +28,10 @@ from utils.sys_utils import (
     download_file,
     download_progress,
     get_current_user,
+    get_distro_family,
     get_distro_info,
+    is_fedora,
+    translate_packages_for_distro,
     get_ipv4_addr,
     get_service_file_path,
     get_system_timezone,
@@ -779,3 +782,88 @@ class TestGetUserGroups:
         monkeypatch.setattr("utils.sys_utils.os.name", "nt")
 
         assert get_user_groups() == []
+
+class TestFedoraSupport:
+    def test_get_distro_family_fedora(self, monkeypatch, tmp_path: Path) -> None:
+        os_rel = tmp_path / "os-release"
+        os_rel.write_text('ID=fedora\nVERSION_ID=41\n', encoding="utf-8")
+        orig_path = Path
+
+        def fake_path(arg: str):
+            if arg == "/etc/os-release":
+                return os_rel
+            return orig_path(arg)
+
+        monkeypatch.setattr("utils.sys_utils.Path", fake_path)
+        assert get_distro_family() == "fedora"
+        assert is_fedora() is True
+
+    def test_get_distro_family_fedora_like(self, monkeypatch, tmp_path: Path) -> None:
+        os_rel = tmp_path / "os-release"
+        os_rel.write_text('ID=nobara\nID_LIKE="fedora"\nVERSION_ID=40\n', encoding="utf-8")
+        orig_path = Path
+
+        def fake_path(arg: str):
+            if arg == "/etc/os-release":
+                return os_rel
+            return orig_path(arg)
+
+        monkeypatch.setattr("utils.sys_utils.Path", fake_path)
+        assert get_distro_family() == "fedora"
+
+    def test_translate_packages_for_fedora(self, monkeypatch) -> None:
+        monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
+        result = translate_packages_for_distro(
+            ["build-essential", "dpkg-dev", "python3-dev", "git", "pkg-config"]
+        )
+        assert result == ["gcc", "gcc-c++", "make", "python3-devel", "git", "pkgconf-pkg-config"]
+
+    def test_update_system_package_lists_fedora(self, monkeypatch) -> None:
+        monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
+        monkeypatch.setattr("utils.sys_utils.time.time", lambda: 100_000)
+        monkeypatch.setattr("utils.sys_utils.os.path.getmtime", lambda p: 0)
+        runs: List[List[str]] = []
+
+        def fake_run(cmd: List[str], **kwargs: Any) -> Any:
+            runs.append(cmd)
+            return type("R", (), {"returncode": 0, "stderr": ""})()
+
+        monkeypatch.setattr("utils.sys_utils.run", fake_run)
+        update_system_package_lists(silent=True)
+        assert runs == [["sudo", "dnf", "makecache"]]
+
+    def test_get_upgradable_packages_fedora(self, monkeypatch) -> None:
+        monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
+        stdout = "\ngit.x86_64  2.47.0-1.fc41  updates\ncurl.x86_64  8.9.1-1.fc41  updates\n"
+
+        def fake_run(cmd: List[str], **kwargs: Any) -> Any:
+            return type("R", (), {"returncode": 100, "stdout": stdout})()
+
+        monkeypatch.setattr("utils.sys_utils.run", fake_run)
+        assert get_upgradable_packages() == ["git", "curl"]
+
+    def test_check_package_install_fedora(self, monkeypatch) -> None:
+        monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
+
+        def fake_run(cmd: List[str], **kwargs: Any) -> Any:
+            pkg = cmd[-1]
+            return type("R", (), {"returncode": 0 if pkg == "git" else 1})()
+
+        monkeypatch.setattr("utils.sys_utils.run", fake_run)
+        assert check_package_install({"git", "python3-dev"}) == ["python3-devel"]
+
+    def test_install_and_upgrade_system_packages_fedora(self, monkeypatch) -> None:
+        monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
+        runs: List[List[str]] = []
+
+        def fake_run(cmd: List[str], **kwargs: Any) -> Any:
+            runs.append(cmd)
+            return None
+
+        monkeypatch.setattr("utils.sys_utils.run", fake_run)
+        install_system_packages(["python3-dev", "curl"])
+        upgrade_system_packages(["git"])
+        assert runs == [
+            ["sudo", "dnf", "install", "-y", "python3-devel", "curl"],
+            ["sudo", "dnf", "upgrade", "-y", "git"],
+        ]

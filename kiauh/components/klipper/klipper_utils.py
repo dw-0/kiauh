@@ -43,6 +43,7 @@ from utils.sys_utils import (
     get_current_user,
     get_user_groups,
     install_python_packages,
+    is_fedora,
     parse_packages_from_file,
 )
 
@@ -250,7 +251,7 @@ def install_input_shaper_deps() -> None:
             "If you agree, the following additional system packages will be installed:",
             "● python3-numpy",
             "● python3-matplotlib",
-            "● libopenblas-dev",
+            f"● {'openblas-devel' if is_fedora() else 'libopenblas-dev'}",
             "\n\n",
             "Also, the following Python package will be installed:",
             "● numpy",
