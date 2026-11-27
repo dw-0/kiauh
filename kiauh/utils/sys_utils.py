@@ -16,6 +16,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -359,7 +360,21 @@ DEBIAN_TO_FEDORA_PKG_MAP: Dict[str, List[str]] = {
     "libxcb1-dev": ["libxcb-devel"],
     "libxslt1-dev": ["libxslt-devel"],
     "libxml2-dev": ["libxml2-devel"],
+    "libopenjp2-7-dev": ["openjpeg2-devel"],
+    "libgpiod2": ["libgpiod"],
+    "libgpiod3": ["libgpiod"],
+    "libtiff5": ["libtiff"],
+    "libtiff6": ["libtiff"],
+    "libsodium-dev": ["libsodium-devel"],
+    "python3-setuptools": ["python3-setuptools"],
+    "python3-wheel": ["python3-wheel"],
+    "python3-pip": ["python3-pip"],
+    "adb": ["android-tools"],
+    "x11-utils": ["xorg-x11-utils"],
 }
+
+
+_OS_RELEASE_PATH = Path("/etc/os-release")
 
 
 def get_distro_family() -> Literal["debian", "fedora"]:
@@ -367,7 +382,7 @@ def get_distro_family() -> Literal["debian", "fedora"]:
     Determine whether the current Linux distribution is Debian-based or Fedora-based
     by inspecting ``/etc/os-release``. Defaults to ``"debian"`` if unknown.
     """
-    os_release = Path("/etc/os-release")
+    os_release = _OS_RELEASE_PATH
     if not os_release.is_file():
         return "debian"
 
@@ -688,13 +703,78 @@ def set_nginx_permissions() -> None:
         ).stdout.strip()
         if selinux_state in ("Enforcing", "Permissive"):
             Logger.print_status("Configuring SELinux booleans for NGINX ...")
-            for boolean in ("httpd_can_network_connect", "httpd_read_user_content"):
+            for boolean in (
+                "httpd_can_network_connect",
+                "httpd_read_user_content",
+                "httpd_enable_homedirs",
+            ):
                 run(
                     ["sudo", "setsebool", "-P", boolean, "1"],
                     stderr=PIPE,
                     check=False,
                 )
             Logger.print_ok("SELinux permissions configured.")
+
+
+_FEDORA_SYSTEMD_CIL = """(allow init_t user_home_dir_t (dir (getattr open read search)))
+(allow init_t user_home_t (dir (getattr open read search)))
+(allow init_t user_home_t (file (getattr ioctl lock open read)))
+(allow init_t user_home_t (lnk_file (getattr read)))
+"""
+_FEDORA_SELINUX_MODULE_READY = False
+
+
+def ensure_fedora_systemd_selinux() -> None:
+    """
+    Ensure SELinux on Fedora allows systemd (``init_t``) to read
+    ``EnvironmentFile`` units and traverse/resolve virtualenv symlinks inside
+    ``/home/<user>`` for KIAUH-managed services (Klipper, Moonraker, etc.).
+    """
+    global _FEDORA_SELINUX_MODULE_READY
+    if _FEDORA_SELINUX_MODULE_READY or not is_fedora():
+        return
+    if not shutil.which("getenforce") or not shutil.which("semodule"):
+        return
+
+    selinux_state = run(
+        ["getenforce"], stdout=PIPE, stderr=DEVNULL, text=True
+    ).stdout.strip()
+    if selinux_state not in ("Enforcing", "Permissive"):
+        _FEDORA_SELINUX_MODULE_READY = True
+        return
+
+    listed = run(
+        ["sudo", "semodule", "-l"],
+        stdout=PIPE,
+        stderr=DEVNULL,
+        text=True,
+    )
+    if listed.returncode == 0 and any(
+        line.strip().split()[0] == "kiauh-systemd"
+        for line in listed.stdout.splitlines()
+        if line.strip()
+    ):
+        _FEDORA_SELINUX_MODULE_READY = True
+        return
+
+    Logger.print_status("Configuring SELinux policy for systemd services ...")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cil_path = Path(tmpdir).joinpath("kiauh-systemd.cil")
+        cil_path.write_text(_FEDORA_SYSTEMD_CIL, encoding="utf-8")
+        result = run(
+            ["sudo", "semodule", "-i", cil_path.as_posix()],
+            stderr=PIPE,
+            text=True,
+        )
+        if result.returncode != 0:
+            Logger.print_warn(
+                "Could not install SELinux module 'kiauh-systemd': "
+                f"{result.stderr.strip()}"
+            )
+            return
+
+    _FEDORA_SELINUX_MODULE_READY = True
+    Logger.print_ok("SELinux policy for systemd services configured.")
 
 
 def cmd_sysctl_service(name: str, action: SysCtlServiceAction) -> None:
@@ -704,6 +784,9 @@ def cmd_sysctl_service(name: str, action: SysCtlServiceAction) -> None:
     :param action: Either "start", "stop", "restart" or "disable"
     :return: None
     """
+    if is_fedora() and action in ("start", "restart") and not name.startswith("nginx"):
+        ensure_fedora_systemd_selinux()
+
     try:
         Logger.print_status(f"{action.capitalize()} {name} ...")
         run(["sudo", "systemctl", action, name], stderr=PIPE, check=True)
@@ -711,6 +794,15 @@ def cmd_sysctl_service(name: str, action: SysCtlServiceAction) -> None:
     except CalledProcessError as e:
         log = f"Failed to {action} {name}: {e.stderr.decode()}"
         Logger.print_error(log)
+        if action in ("start", "restart") and shutil.which("journalctl"):
+            journal = run(
+                ["sudo", "journalctl", "-u", name, "-n", "15", "--no-pager"],
+                stdout=PIPE,
+                stderr=DEVNULL,
+                text=True,
+            )
+            if journal.stdout and journal.stdout.strip():
+                Logger.print_error(f"Journal output for {name}:\n{journal.stdout.strip()}")
         raise
 
 
@@ -773,13 +865,18 @@ def create_service_file(name: str, content: str) -> None:
     :return: None
     """
     try:
+        unit_path = SYSTEMD.joinpath(name)
         run(
-            ["sudo", "tee", SYSTEMD.joinpath(name)],
+            ["sudo", "tee", unit_path],
             input=content.encode(),
             stdout=DEVNULL,
             check=True,
         )
-        Logger.print_ok(f"Service file created: {SYSTEMD.joinpath(name)}")
+        if is_fedora():
+            if shutil.which("restorecon"):
+                run(["sudo", "restorecon", unit_path], stderr=DEVNULL, check=False)
+            ensure_fedora_systemd_selinux()
+        Logger.print_ok(f"Service file created: {unit_path}")
     except CalledProcessError as e:
         Logger.print_error(f"Error creating service file: {e}")
         raise

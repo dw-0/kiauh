@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 
@@ -24,3 +26,10 @@ def silence_logger(monkeypatch: pytest.MonkeyPatch) -> None:
         "print_dialog",
     ):
         monkeypatch.setattr(f"core.logger.Logger.{name}", lambda *a, **k: None)
+
+@pytest.fixture(autouse=True)
+def default_test_distro(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep host /etc/os-release from affecting distro-agnostic unit tests."""
+    monkeypatch.setattr(
+        "utils.sys_utils._OS_RELEASE_PATH", Path("/nonexistent-test-os-release")
+    )

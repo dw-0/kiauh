@@ -14,7 +14,7 @@ import re
 import shutil
 from json import JSONDecodeError
 from pathlib import Path
-from subprocess import PIPE, CalledProcessError, run
+from subprocess import DEVNULL, PIPE, CalledProcessError, run
 from typing import List
 
 from components.klipper.klipper import Klipper
@@ -288,6 +288,8 @@ def copy_upstream_nginx_cfg() -> None:
     try:
         command = ["sudo", "cp", source, target]
         run(command, stderr=PIPE, check=True)
+        if is_fedora() and shutil.which("restorecon"):
+            run(["sudo", "restorecon", target], stderr=DEVNULL, check=False)
     except CalledProcessError as e:
         log = f"Unable to create upstreams.conf: {e.stderr.decode()}"
         Logger.print_error(log)
@@ -304,6 +306,8 @@ def copy_common_vars_nginx_cfg() -> None:
     try:
         command = ["sudo", "cp", source, target]
         run(command, stderr=PIPE, check=True)
+        if is_fedora() and shutil.which("restorecon"):
+            run(["sudo", "restorecon", target], stderr=DEVNULL, check=False)
     except CalledProcessError as e:
         log = f"Unable to create upstreams.conf: {e.stderr.decode()}"
         Logger.print_error(log)
@@ -347,15 +351,16 @@ def _disable_fedora_default_nginx_server() -> None:
 
     for line in lines:
         stripped = line.strip()
+        code_part = line.split("#", 1)[0]
         if not in_default_server and re.match(r"^server\s*\{", stripped):
             in_default_server = True
-            brace_depth = line.count("{") - line.count("}")
+            brace_depth = code_part.count("{") - code_part.count("}")
             new_lines.append(f"# {line}")
             modified = True
             continue
 
         if in_default_server:
-            brace_depth += line.count("{") - line.count("}")
+            brace_depth += code_part.count("{") - code_part.count("}")
             new_lines.append(f"# {line}" if stripped else line)
             if brace_depth <= 0:
                 in_default_server = False
@@ -371,6 +376,8 @@ def _disable_fedora_default_nginx_server() -> None:
     try:
         run(["sudo", "cp", nginx_conf, f"{nginx_conf}.bak"], stderr=PIPE, check=False)
         run(["sudo", "mv", tmp, nginx_conf], stderr=PIPE, check=True)
+        if shutil.which("restorecon"):
+            run(["sudo", "restorecon", nginx_conf], stderr=DEVNULL, check=False)
     except CalledProcessError as e:
         Logger.print_warn(
             f"Could not update default server block in {nginx_conf}: {e.stderr.decode()}"
@@ -404,6 +411,8 @@ def generate_nginx_cfg_from_template(name: str, template_src: Path, **kwargs) ->
     try:
         command = ["sudo", "mv", tmp, target]
         run(command, stderr=PIPE, check=True)
+        if is_fedora() and shutil.which("restorecon"):
+            run(["sudo", "restorecon", target], stderr=DEVNULL, check=False)
     except CalledProcessError as e:
         log = f"Unable to create '{target}': {e.stderr.decode()}"
         Logger.print_error(log)

@@ -362,6 +362,7 @@ class KlipperSetupService:
 
             instance = Klipper(suffix=name_dict[i])
             instance.create()
+            cmd_sysctl_manage("daemon-reload")
             InstanceManager.enable(instance)
 
             if create_example_cfg:
@@ -370,8 +371,6 @@ class KlipperSetupService:
                 create_example_printer_cfg(instance, clients)
 
             InstanceManager.start(instance)
-
-        cmd_sysctl_manage("daemon-reload")
 
         # step 4: check/handle conflicting packages/services
         handle_disruptive_system_packages()
