@@ -62,7 +62,7 @@ server {
         proxy_buffering off;
         proxy_ignore_headers X-Accel-Buffering;
         access_log off;
-        error_log off;
+        error_log /dev/null crit;
         proxy_pass http://mjpgstreamer1/;
     }
 
@@ -71,7 +71,7 @@ server {
         proxy_buffering off;
         proxy_ignore_headers X-Accel-Buffering;
         access_log off;
-        error_log off;
+        error_log /dev/null crit;
         proxy_pass http://mjpgstreamer2/;
     }
 
@@ -80,7 +80,7 @@ server {
         proxy_buffering off;
         proxy_ignore_headers X-Accel-Buffering;
         access_log off;
-        error_log off;
+        error_log /dev/null crit;
         proxy_pass http://mjpgstreamer3/;
     }
 
@@ -89,7 +89,7 @@ server {
         proxy_buffering off;
         proxy_ignore_headers X-Accel-Buffering;
         access_log off;
-        error_log off;
+        error_log /dev/null crit;
         proxy_pass http://mjpgstreamer4/;
     }
 }

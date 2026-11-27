@@ -61,6 +61,11 @@ def add_config_section(
 def add_config_section_at_top(section: str, instances: List[InstanceType]) -> None:
     # TODO: this could be implemented natively in SimpleConfigParser
     for instance in instances:
+        cfg_file = instance.cfg_file
+        if not Path(cfg_file).exists():
+            Logger.print_warn(f"'{cfg_file}' not found!")
+            continue
+
         tmp_cfg = tempfile.NamedTemporaryFile(mode="w", delete=False)
         tmp_cfg_path = Path(tmp_cfg.name)
         scp = SimpleConfigParser()
@@ -68,8 +73,6 @@ def add_config_section_at_top(section: str, instances: List[InstanceType]) -> No
         scp.add_section(section)
         scp.write_file(tmp_cfg_path)
         tmp_cfg.close()
-
-        cfg_file = instance.cfg_file
         with open(cfg_file, "r") as org:
             org_content = org.readlines()
         with open(tmp_cfg_path, "a") as tmp:

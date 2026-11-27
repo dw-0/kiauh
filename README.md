@@ -138,7 +138,7 @@ document.
   your home directory:
 
 ```shell
-cd ~ && git clone -b feat/fedora-support https://github.com/arpitaggarwal0511/kiauh-for-fedora.git
+cd ~ && git clone https://github.com/arpitaggarwal0511/kiauh-for-fedora.git
 ```
 
 * **Step 3:** \

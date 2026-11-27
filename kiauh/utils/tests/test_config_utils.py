@@ -79,6 +79,14 @@ class TestAddConfigSectionAtTop:
         assert "[old]" in text
         assert text.endswith("\n")
 
+    def test_warns_when_file_missing(self, tmp_path: Path) -> None:
+        cfg = tmp_path / "missing.cfg"
+        instance = _FakeInstance(cfg)
+
+        add_config_section_at_top("top_section", [instance])
+
+        assert not cfg.exists()
+
 
 class TestRemoveConfigSection:
     def test_removes_existing(self, tmp_path: Path) -> None:
