@@ -188,7 +188,10 @@ def get_crowsnest_version() -> int:
         return 0
     if version == "master":
         return 4
-    return int(version.removeprefix("v"))
+    try:
+        return int(version.removeprefix("v"))
+    except ValueError:
+        return 0
 
 
 def install_crowsnest_packages() -> None:
