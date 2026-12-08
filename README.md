@@ -8,14 +8,14 @@
 </p>
 
 <p align="center">
-  <a><img src="https://img.shields.io/github/license/arpitaggarwal0511/kiauh-for-fedora"></a>
-  <a><img src="https://img.shields.io/github/stars/arpitaggarwal0511/kiauh-for-fedora"></a>
-  <a><img src="https://img.shields.io/github/forks/arpitaggarwal0511/kiauh-for-fedora"></a>
-  <a><img src="https://img.shields.io/github/languages/top/arpitaggarwal0511/kiauh-for-fedora?logo=gnubash&logoColor=white"></a>
-  <a><img src="https://img.shields.io/github/v/tag/arpitaggarwal0511/kiauh-for-fedora"></a>
+  <a><img src="https://img.shields.io/github/license/dw-0/kiauh"></a>
+  <a><img src="https://img.shields.io/github/stars/dw-0/kiauh"></a>
+  <a><img src="https://img.shields.io/github/forks/dw-0/kiauh"></a>
+  <a><img src="https://img.shields.io/github/languages/top/dw-0/kiauh?logo=gnubash&logoColor=white"></a>
+  <a><img src="https://img.shields.io/github/v/tag/dw-0/kiauh"></a>
   <br />
-  <a><img src="https://img.shields.io/github/last-commit/arpitaggarwal0511/kiauh-for-fedora"></a>
-  <a><img src="https://img.shields.io/github/contributors/arpitaggarwal0511/kiauh-for-fedora"></a>
+  <a><img src="https://img.shields.io/github/last-commit/dw-0/kiauh"></a>
+  <a><img src="https://img.shields.io/github/contributors/dw-0/kiauh"></a>
 </p>
 
 <hr>
@@ -134,18 +134,18 @@ document.
   ```
 
 * **Step 2:** \
-  Once `git` is installed, use the following command to download this fork into
+  Once `git` is installed, use the following command to download KIAUH into
   your home directory:
 
 ```shell
-cd ~ && git clone https://github.com/arpitaggarwal0511/kiauh-for-fedora.git
+cd ~ && git clone https://github.com/dw-0/kiauh.git
 ```
 
 * **Step 3:** \
   Finally, start KIAUH by running the next command:
 
 ```shell
-./kiauh-for-fedora/kiauh.sh
+./kiauh/kiauh.sh
 ```
 
 * **Step 4:** \
@@ -164,10 +164,10 @@ cd ~ && git clone https://github.com/arpitaggarwal0511/kiauh-for-fedora.git
 changes!**
 
 - Supports Debian-based distributions (Raspberry Pi OS, Debian, Ubuntu) and
-  Fedora-based distributions (tested/targeted on Fedora 41 / 42 using `dnf`/`rpm` and `/etc/nginx/conf.d`)
+  Fedora-based distributions (using `dnf`/`rpm` and `/etc/nginx/conf.d`, tested on Fedora 44)
     - Reported to work on Armbian as well, but not tested in detail
 - **Fedora-specific notes:**
-    - If SELinux is enforcing, KIAUH automatically enables the `httpd_can_network_connect` and `httpd_read_user_content` booleans when configuring NGINX for Mainsail/Fluidd.
+    - If SELinux is enforcing, KIAUH automatically configures the `kiauh-systemd` policy module for systemd services and enables `httpd_can_network_connect`, `httpd_read_user_content`, and `httpd_enable_homedirs` when configuring NGINX for Mainsail/Fluidd.
     - If `firewalld` is active on your Fedora system, make sure the web UI port (default `80/tcp`) is allowed (e.g. `sudo firewall-cmd --permanent --add-service=http && sudo firewall-cmd --reload`).
 - During the use of this script you will be asked for your sudo password. There
   are several functions involved which need sudo privileges.
