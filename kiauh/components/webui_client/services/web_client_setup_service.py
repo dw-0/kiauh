@@ -30,6 +30,7 @@ from components.webui_client.client_utils import (
     detect_client_cfg_conflict,
     enable_mainsail_remotemode,
     get_client_port_selection,
+    get_nginx_config_path,
     symlink_webui_nginx_log,
 )
 from components.webui_client.services.web_client_config_setup_service import (
@@ -47,7 +48,12 @@ from utils.config_utils import add_config_section, remove_config_section
 from utils.fs_utils import remove_with_sudo, run_remove_routines, unzip
 from utils.input_utils import get_confirm
 from utils.instance_utils import get_instances
-from utils.sys_utils import cmd_sysctl_service, download_file, get_ipv4_addr
+from utils.sys_utils import (
+    cmd_sysctl_service,
+    download_file,
+    get_ipv4_addr,
+    is_fedora,
+)
 
 
 class WebClientSetupService:
@@ -158,6 +164,8 @@ class WebClientSetupService:
 
             if kl_instances:
                 symlink_webui_nginx_log(self.client, kl_instances)
+            if is_fedora():
+                cmd_sysctl_service("nginx", "enable")
             cmd_sysctl_service("nginx", "restart")
         except Exception:
             Logger.print_error(traceback.format_exc())
@@ -324,6 +332,8 @@ class WebClientSetupService:
 
     def _remove_client_nginx_config(self, name: str) -> bool:
         Logger.print_status(f"Removing NGINX config for {name.capitalize()} ...")
+        if is_fedora():
+            return bool(remove_with_sudo([get_nginx_config_path(name)]))
         return bool(
             remove_with_sudo([
                 NGINX_SITES_AVAILABLE.joinpath(name),

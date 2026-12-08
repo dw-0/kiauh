@@ -29,6 +29,7 @@ from utils.input_utils import get_confirm, get_string_input
 from utils.sys_utils import (
     check_package_install,
     install_system_packages,
+    is_fedora,
     update_system_package_lists,
 )
 
@@ -133,7 +134,11 @@ class KlipperBuildFirmwareMenu(BaseMenu):
         self.title = "Build Firmware Menu"
         self.title_color = Color.CYAN
         self.previous_menu: Type[BaseMenu] | None = previous_menu
-        self.deps: Set[str] = {"build-essential", "dpkg-dev", "make"}
+        self.deps: Set[str] = (
+            {"gcc", "gcc-c++", "make", "ncurses-devel"}
+            if is_fedora()
+            else {"build-essential", "dpkg-dev", "make"}
+        )
         self.missing_deps: List[str] = check_package_install(self.deps)
         self.flash_options = FlashOptions()
         self.kconfigs_dirname = KLIPPER_KCONFIGS_DIR

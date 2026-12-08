@@ -14,7 +14,7 @@ import re
 import shutil
 from json import JSONDecodeError
 from pathlib import Path
-from subprocess import PIPE, CalledProcessError, run
+from subprocess import DEVNULL, PIPE, CalledProcessError, run
 from typing import List
 
 from components.klipper.klipper import Klipper
@@ -42,6 +42,7 @@ from core.types.color import Color
 from core.types.component_status import ComponentStatus
 from utils.common import get_install_status
 from utils.fs_utils import create_symlink, remove_with_sudo
+from utils.sys_utils import is_fedora
 from utils.git_utils import (
     get_latest_remote_tag,
     get_latest_unstable_tag,
@@ -287,6 +288,8 @@ def copy_upstream_nginx_cfg() -> None:
     try:
         command = ["sudo", "cp", source, target]
         run(command, stderr=PIPE, check=True)
+        if is_fedora() and shutil.which("restorecon"):
+            run(["sudo", "restorecon", target], stderr=DEVNULL, check=False)
     except CalledProcessError as e:
         log = f"Unable to create upstreams.conf: {e.stderr.decode()}"
         Logger.print_error(log)
@@ -303,10 +306,84 @@ def copy_common_vars_nginx_cfg() -> None:
     try:
         command = ["sudo", "cp", source, target]
         run(command, stderr=PIPE, check=True)
+        if is_fedora() and shutil.which("restorecon"):
+            run(["sudo", "restorecon", target], stderr=DEVNULL, check=False)
     except CalledProcessError as e:
         log = f"Unable to create upstreams.conf: {e.stderr.decode()}"
         Logger.print_error(log)
         raise
+
+
+def get_nginx_config_path(name: str) -> Path:
+    """
+    Return the NGINX site configuration file path for the current distro.
+    Fedora uses ``/etc/nginx/conf.d/<name>.conf``; Debian uses
+    ``/etc/nginx/sites-available/<name>``.
+    """
+    if is_fedora():
+        filename = name if name.endswith(".conf") else f"{name}.conf"
+        return NGINX_CONFD.joinpath(filename)
+    return NGINX_SITES_AVAILABLE.joinpath(name)
+
+
+def _disable_fedora_default_nginx_server() -> None:
+    """
+    Comment out Fedora's default ``server { listen 80; ... }`` block in
+    ``/etc/nginx/nginx.conf`` if present so it does not conflict with
+    Mainsail/Fluidd on port 80.
+    """
+    nginx_conf = Path("/etc/nginx/nginx.conf")
+    if not nginx_conf.is_file():
+        return
+
+    try:
+        lines = nginx_conf.read_text(encoding="utf-8", errors="replace").splitlines(
+            keepends=True
+        )
+    except OSError:
+        return
+
+    # Find an uncommented `server {` block inside `http {` that listens on 80
+    new_lines: List[str] = []
+    in_default_server = False
+    brace_depth = 0
+    modified = False
+
+    for line in lines:
+        stripped = line.strip()
+        code_part = line.split("#", 1)[0]
+        if not in_default_server and re.match(r"^server\s*\{", stripped):
+            in_default_server = True
+            brace_depth = code_part.count("{") - code_part.count("}")
+            new_lines.append(f"# {line}")
+            modified = True
+            continue
+
+        if in_default_server:
+            brace_depth += code_part.count("{") - code_part.count("}")
+            new_lines.append(f"# {line}" if stripped else line)
+            if brace_depth <= 0:
+                in_default_server = False
+            continue
+
+        new_lines.append(line)
+
+    if not modified:
+        return
+
+    tmp = Path.home().joinpath("nginx.conf.tmp")
+    tmp.write_text("".join(new_lines), encoding="utf-8")
+    try:
+        run(["sudo", "cp", nginx_conf, f"{nginx_conf}.bak"], stderr=PIPE, check=False)
+        run(["sudo", "mv", tmp, nginx_conf], stderr=PIPE, check=True)
+        if shutil.which("restorecon"):
+            run(["sudo", "restorecon", nginx_conf], stderr=DEVNULL, check=False)
+    except CalledProcessError as e:
+        Logger.print_warn(
+            f"Could not update default server block in {nginx_conf}: {e.stderr.decode()}"
+        )
+        if tmp.exists():
+            tmp.unlink()
 
 
 def generate_nginx_cfg_from_template(name: str, template_src: Path, **kwargs) -> None:
@@ -330,10 +407,12 @@ def generate_nginx_cfg_from_template(name: str, template_src: Path, **kwargs) ->
         f.write(content)
         f.truncate()
 
-    target = NGINX_SITES_AVAILABLE.joinpath(name)
+    target = get_nginx_config_path(name)
     try:
         command = ["sudo", "mv", tmp, target]
         run(command, stderr=PIPE, check=True)
+        if is_fedora() and shutil.which("restorecon"):
+            run(["sudo", "restorecon", target], stderr=DEVNULL, check=False)
     except CalledProcessError as e:
         log = f"Unable to create '{target}': {e.stderr.decode()}"
         Logger.print_error(log)
@@ -351,11 +430,20 @@ def create_nginx_cfg(
     try:
         Logger.print_status(f"Creating NGINX config for {display_name} ...")
 
-        source = NGINX_SITES_AVAILABLE.joinpath(cfg_name)
-        target = NGINX_SITES_ENABLED.joinpath(cfg_name)
-        remove_with_sudo(Path("/etc/nginx/sites-enabled/default"))
-        generate_nginx_cfg_from_template(cfg_name, template_src=template_src, **kwargs)
-        create_symlink(source, target, True)
+        if is_fedora():
+            _disable_fedora_default_nginx_server()
+            generate_nginx_cfg_from_template(
+                cfg_name, template_src=template_src, **kwargs
+            )
+        else:
+            source = NGINX_SITES_AVAILABLE.joinpath(cfg_name)
+            target = NGINX_SITES_ENABLED.joinpath(cfg_name)
+            remove_with_sudo(Path("/etc/nginx/sites-enabled/default"))
+            generate_nginx_cfg_from_template(
+                cfg_name, template_src=template_src, **kwargs
+            )
+            create_symlink(source, target, True)
+
         set_nginx_permissions()
 
         Logger.print_ok(f"NGINX config for {display_name} successfully created.")
@@ -366,10 +454,21 @@ def create_nginx_cfg(
 
 def get_nginx_config_list() -> List[Path]:
     """
-    Get a list of all NGINX config files in /etc/nginx/sites-enabled
+    Get a list of all active NGINX site config files.
     :return: List of NGINX config files
     """
     configs: List[Path] = []
+    if is_fedora():
+        if not NGINX_CONFD.exists():
+            return configs
+        for config in NGINX_CONFD.iterdir():
+            if not config.is_file() or config.suffix != ".conf":
+                continue
+            if config.name in ("upstreams.conf", "common_vars.conf"):
+                continue
+            configs.append(config)
+        return configs
+
     for config in NGINX_SITES_ENABLED.iterdir():
         if not config.is_file():
             continue
@@ -410,7 +509,8 @@ def read_ports_from_nginx_configs() -> List[int]:
     and read all ports defined for listen
     :return: A sorted list of listen ports
     """
-    if not NGINX_SITES_ENABLED.exists():
+    config_dir = NGINX_CONFD if is_fedora() else NGINX_SITES_ENABLED
+    if not config_dir.exists():
         return []
 
     port_list: List[int] = []
@@ -469,7 +569,7 @@ def set_listen_port(client: BaseWebClient, curr_port: int, new_port: int) -> Non
     :param client: The client to set the port for
     :return: None
     """
-    config = NGINX_SITES_AVAILABLE.joinpath(client.name)
+    config = get_nginx_config_path(client.name)
     with open(config, "r") as f:
         lines = f.readlines()
 

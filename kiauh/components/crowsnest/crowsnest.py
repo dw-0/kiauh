@@ -48,6 +48,7 @@ from utils.instance_utils import get_instances
 from utils.sys_utils import (
     cmd_sysctl_service,
     parse_packages_from_file,
+    is_fedora,
 )
 
 
@@ -203,6 +204,11 @@ def install_crowsnest_packages() -> None:
         parser = SysDepsParser()
         sysdeps = load_sysdeps_json(CROWSNEST_DEPS_JSON_FILE)
         crowsnest_deps.extend(parser.parse_dependencies(sysdeps))
+        if not crowsnest_deps and is_fedora():
+            debian_parser = SysDepsParser(
+                {"distro_id": "debian", "distro_version": "12", "aliases": []}
+            )
+            crowsnest_deps.extend(debian_parser.parse_dependencies(sysdeps))
 
     elif crowsnest_version <= 4 and CROWSNEST_INSTALL_SCRIPT.exists():
         Logger.print_info(

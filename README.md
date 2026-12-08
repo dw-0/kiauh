@@ -109,26 +109,33 @@ to use a different SBC (like an Orange Pi or any other Pi derivates), please
 look up on how to get an appropriate Linux image flashed
 to the SD card before proceeding further (usually done with Balena Etcher in
 those cases). Also make sure that KIAUH will be able to run
-and operate on the Linux Distribution you are going to flash. You likely will
-have the most success with
-distributions based on Debian 11 Bullseye. Read the notes further down below in
-this document.
+and operate on the Linux Distribution you are going to flash. KIAUH supports
+Debian-based distributions (such as Raspberry Pi OS / Debian / Ubuntu) as well
+as Fedora-based distributions. Read the notes further down below in this
+document.
 
 ### 💾 Download and use KIAUH
 
 **📢 Disclaimer: Usage of this script happens at your own risk!**
 
 * **Step 1:** \
-  To download this script, it is necessary to have git installed. If you don't
-  have git already installed, or if you are unsure, run the following command:
+  To download this script, it is necessary to have `git` (and `python3` >= 3.8)
+  installed. If you don't have `git` already installed, or if you are unsure,
+  run the command for your distribution:
 
-```shell
-sudo apt-get update && sudo apt-get install git -y
-```
+  **Debian / Ubuntu / Raspberry Pi OS:**
+  ```shell
+  sudo apt-get update && sudo apt-get install git -y
+  ```
+
+  **Fedora / Fedora-based:**
+  ```shell
+  sudo dnf install git python3 -y
+  ```
 
 * **Step 2:** \
-  Once git is installed, use the following command to download KIAUH into your
-  home-directory:
+  Once `git` is installed, use the following command to download KIAUH into
+  your home directory:
 
 ```shell
 cd ~ && git clone https://github.com/dw-0/kiauh.git
@@ -156,9 +163,12 @@ cd ~ && git clone https://github.com/dw-0/kiauh.git
 
 changes!**
 
-- Mainly tested on Raspberry Pi OS Lite (Debian 10 Buster / Debian 11 Bullseye)
-    - Other Debian based distributions (like Ubuntu 20 to 22) likely work too
-    - Reported to work on Armbian as well but not tested in detail
+- Supports Debian-based distributions (Raspberry Pi OS, Debian, Ubuntu) and
+  Fedora-based distributions (using `dnf`/`rpm` and `/etc/nginx/conf.d`, tested on Fedora 44)
+    - Reported to work on Armbian as well, but not tested in detail
+- **Fedora-specific notes:**
+    - If SELinux is enforcing, KIAUH automatically configures the `kiauh-systemd` policy module for systemd services and enables `httpd_can_network_connect`, `httpd_read_user_content`, and `httpd_enable_homedirs` when configuring NGINX for Mainsail/Fluidd.
+    - If `firewalld` is active on your Fedora system, make sure the web UI port (default `80/tcp`) is allowed (e.g. `sudo firewall-cmd --permanent --add-service=http && sudo firewall-cmd --reload`).
 - During the use of this script you will be asked for your sudo password. There
   are several functions involved which need sudo privileges.
 

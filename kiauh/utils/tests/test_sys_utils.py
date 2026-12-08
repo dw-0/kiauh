@@ -27,8 +27,12 @@ from utils.sys_utils import (
     create_service_file,
     download_file,
     download_progress,
+    ensure_fedora_systemd_selinux,
     get_current_user,
+    get_distro_family,
     get_distro_info,
+    is_fedora,
+    translate_packages_for_distro,
     get_ipv4_addr,
     get_service_file_path,
     get_system_timezone,
@@ -779,3 +783,139 @@ class TestGetUserGroups:
         monkeypatch.setattr("utils.sys_utils.os.name", "nt")
 
         assert get_user_groups() == []
+
+class TestFedoraSupport:
+    def test_get_distro_family_fedora(self, monkeypatch, tmp_path: Path) -> None:
+        os_rel = tmp_path / "os-release"
+        os_rel.write_text('ID=fedora\nVERSION_ID=41\n', encoding="utf-8")
+        monkeypatch.setattr("utils.sys_utils._OS_RELEASE_PATH", os_rel)
+        assert get_distro_family() == "fedora"
+        assert is_fedora() is True
+
+    def test_get_distro_family_fedora_like(self, monkeypatch, tmp_path: Path) -> None:
+        os_rel = tmp_path / "os-release"
+        os_rel.write_text('ID=nobara\nID_LIKE="fedora"\nVERSION_ID=40\n', encoding="utf-8")
+        monkeypatch.setattr("utils.sys_utils._OS_RELEASE_PATH", os_rel)
+        assert get_distro_family() == "fedora"
+
+    def test_translate_packages_for_fedora(self, monkeypatch) -> None:
+        monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
+        result = translate_packages_for_distro(
+            [
+                "build-essential",
+                "dpkg-dev",
+                "stm32flash",
+                "python3-dev",
+                "git",
+                "pkg-config",
+                "packagekit",
+                "iproute2",
+                "wireless-tools",
+            ]
+        )
+        assert result == [
+            "gcc",
+            "gcc-c++",
+            "make",
+            "python3-devel",
+            "git",
+            "pkgconf-pkg-config",
+            "PackageKit",
+            "iproute",
+            "iw",
+        ]
+
+    def test_update_system_package_lists_fedora(self, monkeypatch) -> None:
+        monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
+        monkeypatch.setattr("utils.sys_utils.time.time", lambda: 100_000)
+        monkeypatch.setattr("utils.sys_utils.os.path.getmtime", lambda p: 0)
+        runs: List[List[str]] = []
+
+        def fake_run(cmd: List[str], **kwargs: Any) -> Any:
+            runs.append(cmd)
+            return type("R", (), {"returncode": 0, "stderr": ""})()
+
+        monkeypatch.setattr("utils.sys_utils.run", fake_run)
+        update_system_package_lists(silent=True)
+        assert runs == [["sudo", "dnf", "makecache"]]
+
+    def test_get_upgradable_packages_fedora(self, monkeypatch) -> None:
+        monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
+        stdout = "\ngit.x86_64  2.47.0-1.fc41  updates\ncurl.x86_64  8.9.1-1.fc41  updates\n"
+
+        def fake_run(cmd: List[str], **kwargs: Any) -> Any:
+            return type("R", (), {"returncode": 100, "stdout": stdout})()
+
+        monkeypatch.setattr("utils.sys_utils.run", fake_run)
+        assert get_upgradable_packages() == ["git", "curl"]
+
+    def test_check_package_install_fedora(self, monkeypatch) -> None:
+        monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
+
+        def fake_run(cmd: List[str], **kwargs: Any) -> Any:
+            pkg = cmd[-1]
+            return type("R", (), {"returncode": 0 if pkg == "git" else 1})()
+
+        monkeypatch.setattr("utils.sys_utils.run", fake_run)
+        assert check_package_install({"git", "python3-dev"}) == ["python3-devel"]
+
+    def test_install_and_upgrade_system_packages_fedora(self, monkeypatch) -> None:
+        monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
+        runs: List[List[str]] = []
+
+        def fake_run(cmd: List[str], **kwargs: Any) -> Any:
+            runs.append(cmd)
+            return None
+
+        monkeypatch.setattr("utils.sys_utils.run", fake_run)
+        install_system_packages(["python3-dev", "curl"])
+        upgrade_system_packages(["git"])
+        assert runs == [
+            ["sudo", "dnf", "install", "-y", "python3-devel", "curl"],
+            ["sudo", "dnf", "upgrade", "-y", "git"],
+        ]
+
+    def test_ensure_fedora_systemd_selinux_installs_cil_module(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr("utils.sys_utils._FEDORA_SELINUX_MODULE_READY", False)
+        monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
+        monkeypatch.setattr("utils.sys_utils.shutil.which", lambda cmd: f"/usr/sbin/{cmd}")
+        runs: List[List[str]] = []
+
+        def fake_run(cmd: List[str], **kwargs: Any) -> Any:
+            runs.append(cmd)
+            if cmd == ["getenforce"]:
+                return type("R", (), {"stdout": "Enforcing\n"})()
+            if cmd == ["sudo", "semodule", "-l"]:
+                return type("R", (), {"returncode": 0, "stdout": "base\n"})()
+            return type("R", (), {"returncode": 0, "stderr": ""})()
+
+        monkeypatch.setattr("utils.sys_utils.run", fake_run)
+        ensure_fedora_systemd_selinux()
+
+        assert runs[0] == ["getenforce"]
+        assert runs[1] == ["sudo", "semodule", "-l"]
+        assert runs[2][:3] == ["sudo", "semodule", "-i"]
+        assert runs[2][3].endswith("kiauh-systemd.cil")
+
+    def test_ensure_fedora_systemd_selinux_skips_when_already_loaded(
+        self, monkeypatch
+    ) -> None:
+        monkeypatch.setattr("utils.sys_utils._FEDORA_SELINUX_MODULE_READY", False)
+        monkeypatch.setattr("utils.sys_utils.is_fedora", lambda: True)
+        monkeypatch.setattr("utils.sys_utils.shutil.which", lambda cmd: f"/usr/sbin/{cmd}")
+        runs: List[List[str]] = []
+
+        def fake_run(cmd: List[str], **kwargs: Any) -> Any:
+            runs.append(cmd)
+            if cmd == ["getenforce"]:
+                return type("R", (), {"stdout": "Enforcing\n"})()
+            if cmd == ["sudo", "semodule", "-l"]:
+                return type("R", (), {"returncode": 0, "stdout": "kiauh-systemd\n"})()
+            return type("R", (), {"returncode": 0, "stderr": ""})()
+
+        monkeypatch.setattr("utils.sys_utils.run", fake_run)
+        ensure_fedora_systemd_selinux()
+
+        assert len(runs) == 2

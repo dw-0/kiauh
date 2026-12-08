@@ -10,7 +10,10 @@
 import shutil
 from pathlib import Path
 
-from components.webui_client.client_utils import create_nginx_cfg
+from components.webui_client.client_utils import (
+    create_nginx_cfg,
+    get_nginx_config_path,
+)
 from core.constants import NGINX_SITES_AVAILABLE, NGINX_SITES_ENABLED
 from core.logger import DialogType, Logger
 from extensions.base_extension import BaseExtension
@@ -20,7 +23,7 @@ from utils.fs_utils import (
 )
 from utils.git_utils import git_clone_wrapper, git_pull_wrapper
 from utils.input_utils import get_number_input
-from utils.sys_utils import cmd_sysctl_service, get_ipv4_addr
+from utils.sys_utils import cmd_sysctl_service, get_ipv4_addr, is_fedora
 
 MODULE_PATH = Path(__file__).resolve().parent
 PGC_DIR = Path.home().joinpath("pgcode")
@@ -91,12 +94,15 @@ class PrettyGcodeExtension(BaseExtension):
             # remove pgc dir
             shutil.rmtree(PGC_DIR)
             # remove nginx config
-            remove_with_sudo(
-                [
-                    NGINX_SITES_AVAILABLE.joinpath(PGC_CONF),
-                    NGINX_SITES_ENABLED.joinpath(PGC_CONF),
-                ]
-            )
+            if is_fedora():
+                remove_with_sudo(get_nginx_config_path(PGC_CONF))
+            else:
+                remove_with_sudo(
+                    [
+                        NGINX_SITES_AVAILABLE.joinpath(PGC_CONF),
+                        NGINX_SITES_ENABLED.joinpath(PGC_CONF),
+                    ]
+                )
             # restart nginx
             cmd_sysctl_service("nginx", "restart")
 

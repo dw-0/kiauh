@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import shutil
 import traceback
 from copy import copy
 from subprocess import DEVNULL, PIPE, run
@@ -362,9 +363,22 @@ class MoonrakerSetupService:
         # preserved in both TUI and CLI modes.
         self._install_deps(interactive=interactive)
 
+        # moonraker.service specifies SupplementaryGroups=moonraker-admin;
+        # ensure the group exists even if policykit setup was skipped/failed.
+        if (
+            shutil.which("getent")
+            and shutil.which("groupadd")
+            and run(
+                ["getent", "group", "moonraker-admin"], stdout=DEVNULL, stderr=DEVNULL
+            ).returncode
+            != 0
+        ):
+            run(["sudo", "groupadd", "-f", "moonraker-admin"], stderr=DEVNULL, check=False)
+
         ports_map = self.misvc.get_instance_port_map()
         for i in new_instances:
             i.create()
+            cmd_sysctl_manage("daemon-reload")
             cmd_sysctl_service(i.service_file_path.name, "enable")
 
             if create_example_cfg:
@@ -374,8 +388,6 @@ class MoonrakerSetupService:
                 create_example_moonraker_conf(i, ports_map, clients)
 
             cmd_sysctl_service(i.service_file_path.name, "start")
-
-        cmd_sysctl_manage("daemon-reload")
 
         # if mainsail is installed, and we installed
         # multiple moonraker instances, we enable mainsails remote mode

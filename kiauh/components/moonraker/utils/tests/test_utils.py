@@ -102,6 +102,39 @@ class TestInstallMoonrakerPackages:
         assert "pkg1" in deps
         assert "pkg2" in deps
 
+    def test_fedora_falls_back_to_debian_sysdeps(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        deps_file = tmp_path / "moonraker_deps.json"
+        deps_file.write_text(json.dumps({"debian": ["python3-dev", "liblmdb-dev"]}))
+        install_script = tmp_path / "install_moonraker.sh"
+        install_script.write_text("# dummy")
+
+        monkeypatch.setattr(moonraker_utils, "MOONRAKER_DEPS_JSON_FILE", deps_file)
+        monkeypatch.setattr(moonraker_utils, "MOONRAKER_INSTALL_SCRIPT", install_script)
+        monkeypatch.setattr(moonraker_utils, "is_fedora", lambda: True)
+
+        deps: List[str] = []
+        monkeypatch.setattr(
+            moonraker_utils, "check_install_dependencies", lambda p: deps.extend(p)
+        )
+
+        class FakeParser:
+            def __init__(self, distro_info=None):
+                self.distro_info = distro_info
+
+            def parse_dependencies(self, data):
+                if self.distro_info and self.distro_info.get("distro_id") == "debian":
+                    return data.get("debian", [])
+                return []
+
+        monkeypatch.setattr(moonraker_utils, "SysDepsParser", FakeParser)
+
+        install_moonraker_packages()
+
+        assert "python3-dev" in deps
+        assert "liblmdb-dev" in deps
+
     def test_falls_back_to_install_script(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:

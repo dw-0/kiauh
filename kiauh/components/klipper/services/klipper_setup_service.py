@@ -9,9 +9,13 @@
 
 from __future__ import annotations
 
+import re
+import shutil
 import traceback
 from copy import copy
-from typing import Dict, List, Tuple
+from pathlib import Path
+from subprocess import PIPE, run
+from typing import Dict, List, Literal, Tuple
 
 from components.klipper import (
     EXIT_KLIPPER_SETUP,
@@ -137,7 +141,14 @@ class KlipperSetupService:
         elif count is not None:
             name_dict = {i: "" for i in range(count)}
         elif interactive:
-            install_count, name_dict = self.__get_install_count_and_name_dict()
+            action = self._handle_existing_state_before_interactive_install()
+            if action == "abort":
+                Logger.print_status(EXIT_KLIPPER_SETUP)
+                return True
+            if action == "fresh_single":
+                install_count, name_dict = 1, {}
+            else:
+                install_count, name_dict = self.__get_install_count_and_name_dict()
 
             if install_count == 0:
                 Logger.print_status(EXIT_KLIPPER_SETUP)
@@ -223,6 +234,7 @@ class KlipperSetupService:
         remove_dir: bool,
         remove_env: bool,
         *,
+        remove_data: bool = False,
         remove_all: bool = False,
         instance_suffixes: List[str] | None = None,
         interactive: bool = True,
@@ -283,6 +295,35 @@ class KlipperSetupService:
                                 "● Klipper Python environment removed"
                             )
 
+                if remove_data and unit_file_exists("klipper", suffix="service"):
+                    completion_msg.text.append(
+                        "● Printer data directories were not removed because Klipper services are still installed."
+                    )
+                elif remove_data:
+                    data_dirs = self._find_printer_data_dirs()
+                    if data_dirs:
+                        Logger.print_dialog(
+                            DialogType.WARNING,
+                            [
+                                "The following printer data directories (including "
+                                "configs, logs, and gcodes) will be permanently deleted:",
+                                *[f"● {d}" for d in data_dirs],
+                            ],
+                        )
+                        if get_confirm(
+                            "Delete these printer data directories?",
+                            default_choice=False,
+                        ):
+                            removed_dirs = self._remove_printer_data_dirs(data_dirs)
+                            for d in removed_dirs:
+                                completion_msg.text.append(
+                                    f"● Printer data directory removed: {d}"
+                                )
+                    else:
+                        Logger.print_info(
+                            "No printer data directories found! Skipped ..."
+                        )
+
                 if completion_msg.text:
                     completion_msg.text.insert(
                         0, "The following actions were performed:"
@@ -318,6 +359,8 @@ class KlipperSetupService:
                     run_remove_routines(KLIPPER_DIR)
                 if remove_env:
                     run_remove_routines(KLIPPER_ENV_DIR)
+                if remove_data and not unit_file_exists("klipper", suffix="service"):
+                    self._remove_printer_data_dirs(self._find_printer_data_dirs())
         except Exception:
             Logger.print_error(traceback.format_exc())
             Logger.print_error("Error while removing Klipper!")
@@ -362,6 +405,7 @@ class KlipperSetupService:
 
             instance = Klipper(suffix=name_dict[i])
             instance.create()
+            cmd_sysctl_manage("daemon-reload")
             InstanceManager.enable(instance)
 
             if create_example_cfg:
@@ -370,8 +414,6 @@ class KlipperSetupService:
                 create_example_printer_cfg(instance, clients)
 
             InstanceManager.start(instance)
-
-        cmd_sysctl_manage("daemon-reload")
 
         # step 4: check/handle conflicting packages/services
         handle_disruptive_system_packages()
@@ -504,6 +546,121 @@ class KlipperSetupService:
             self._delete_klipper_env_file(instance)
 
         self._refresh_state()
+
+    def _find_printer_data_dirs(self) -> List[Path]:
+        home = Path.home()
+        if not home.exists():
+            return []
+        pattern = re.compile(r"^printer(_[0-9a-zA-Z]+)?_data$")
+        dirs = [
+            p for p in home.iterdir() if p.is_dir() and pattern.match(p.name)
+        ]
+        return sorted(dirs, key=lambda p: (p.name != "printer_data", p.name))
+
+    def _get_service_state(self, service_name: str) -> str:
+        if not shutil.which("systemctl"):
+            return "unknown"
+        res = run(
+            ["systemctl", "is-active", service_name],
+            stdout=PIPE,
+            stderr=PIPE,
+            text=True,
+        )
+        state = res.stdout.strip()
+        return state if state else "inactive"
+
+    def _remove_printer_data_dirs(self, dirs: List[Path]) -> List[Path]:
+        removed: List[Path] = []
+        for data_dir in dirs:
+            Logger.print_status(f"Removing printer data directory '{data_dir}' ...")
+            if run_remove_routines(data_dir):
+                removed.append(data_dir)
+        return removed
+
+    def _clean_all_instances_and_data(self) -> None:
+        if self.moonraker_list:
+            for mr in list(self.moonraker_list):
+                Logger.print_status(
+                    f"Removing Moonraker instance {mr.service_file_path.stem} ..."
+                )
+                InstanceManager.remove(mr)
+                if mr.env_file.exists():
+                    run_remove_routines(mr.env_file)
+
+        if self.klipper_list:
+            self.__remove_instances(list(self.klipper_list))
+
+        data_dirs = self._find_printer_data_dirs()
+        if data_dirs:
+            self._remove_printer_data_dirs(data_dirs)
+
+        self._refresh_state()
+
+    def _handle_existing_state_before_interactive_install(
+        self,
+    ) -> Literal["proceed", "fresh_single", "abort"]:
+        if self.klipper_list:
+            lines = ["Existing Klipper instance(s) detected:", "\n\n"]
+            for inst in self.klipper_list:
+                svc = inst.service_file_path.name
+                state = self._get_service_state(svc)
+                lines.append(
+                    f"● {inst.service_file_path.stem} (service: {state}, data: {inst.data_dir})"
+                )
+            if self.moonraker_list:
+                mr_names = ", ".join(m.service_file_path.stem for m in self.moonraker_list)
+                lines.extend(["\n\n", f"Linked Moonraker instances: {mr_names}"])
+            lines.extend(
+                [
+                    "\n\n",
+                    "Choose how to proceed:",
+                    "1) Add additional Klipper instance(s) (keeps existing instances)",
+                    "2) Clean reinstall (remove ALL Klipper/Moonraker instances & printer*_data, create fresh 'klipper')",
+                    "B) Back / Cancel",
+                ]
+            )
+            Logger.print_dialog(
+                DialogType.INFO,
+                lines,
+                custom_title="Existing Klipper Setup Detected",
+            )
+            choice = get_selection_input("Select option", ["1", "2", "b"])
+            if choice == "b":
+                return "abort"
+            if choice == "1":
+                return "proceed"
+
+            if not get_confirm(
+                "Remove ALL existing Klipper/Moonraker services and ALL printer*_data directories?",
+                default_choice=False,
+            ):
+                return "abort"
+
+            self._clean_all_instances_and_data()
+            Logger.print_ok(
+                "Cleanup complete! Starting fresh single-instance 'klipper' setup ..."
+            )
+            return "fresh_single"
+
+        leftover_dirs = self._find_printer_data_dirs()
+        if leftover_dirs and not self.moonraker_list:
+            Logger.print_dialog(
+                DialogType.WARNING,
+                [
+                    "Leftover printer data directory(ies) found with no active Klipper service:",
+                    *[f"● {d}" for d in leftover_dirs],
+                    "\n\n",
+                    "Removing leftover data ensures a clean 'printer_data' directory.",
+                ],
+                custom_title="Leftover Printer Data Found",
+            )
+            if get_confirm(
+                "Delete leftover printer data directory(ies) before installing?",
+                default_choice=False,
+            ):
+                self._remove_printer_data_dirs(leftover_dirs)
+
+        return "proceed"
 
     def _delete_klipper_env_file(self, instance: Klipper):
         Logger.print_status(f"Remove '{instance.env_file}'")

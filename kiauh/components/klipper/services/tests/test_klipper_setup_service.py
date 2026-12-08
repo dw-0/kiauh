@@ -454,3 +454,88 @@ class TestKlipperRemoveInteractiveTui:
         assert removed["instances"] == [fake_instance]
         assert set_messages, "TUI remove must set the completion message"
         assert any("klipper-a" in line for line in set_messages[0].text)
+
+class TestKlipperCleanReinstall:
+    def test_clean_reinstall_removes_existing_and_installs_single_unnamed(
+        self, reset_service, patched_install_deps, monkeypatch, tmp_path
+    ) -> None:
+        module = "components.klipper.services.klipper_setup_service"
+        data1 = tmp_path / "printer_data"
+        data2 = tmp_path / "printer_2_data"
+        data1.mkdir()
+        data2.mkdir()
+
+        fake_k1 = type(
+            "FK",
+            (),
+            {
+                "suffix": "",
+                "service_file_path": tmp_path / "klipper.service",
+                "data_dir": data1,
+                "env_file": tmp_path / "k1.env",
+                "base": type("B", (), {"sysd_dir": tmp_path})(),
+            },
+        )()
+        fake_k2 = type(
+            "FK",
+            (),
+            {
+                "suffix": "2",
+                "service_file_path": tmp_path / "klipper-2.service",
+                "data_dir": data2,
+                "env_file": tmp_path / "k2.env",
+                "base": type("B", (), {"sysd_dir": tmp_path})(),
+            },
+        )()
+        fake_mr = type(
+            "FM",
+            (),
+            {
+                "suffix": "",
+                "service_file_path": tmp_path / "moonraker.service",
+                "env_file": tmp_path / "mr.env",
+            },
+        )()
+
+        removed_instances: List[Any] = []
+        removed_paths: List[str] = []
+
+        service = KlipperSetupService()
+        service.klipper_list = [fake_k1, fake_k2]
+        service.moonraker_list = [fake_mr]
+
+        def fake_refresh(self):
+            self.klipper_list = []
+            self.moonraker_list = []
+
+        monkeypatch.setattr(f"{module}.KlipperSetupService._refresh_state", fake_refresh)
+        monkeypatch.setattr(
+            f"{module}.KlipperSetupService._get_service_state",
+            lambda self, svc: "failed",
+        )
+        monkeypatch.setattr(
+            f"{module}.KlipperSetupService._find_printer_data_dirs",
+            lambda self: [p for p in (data1, data2) if p.exists()],
+        )
+        monkeypatch.setattr(
+            f"{module}.InstanceManager.remove",
+            staticmethod(lambda inst: removed_instances.append(inst.service_file_path.stem)),
+        )
+        monkeypatch.setattr(
+            f"{module}.run_remove_routines",
+            lambda path: (removed_paths.append(str(path)), __import__("shutil").rmtree(path, ignore_errors=True))[0] or True,
+        )
+        monkeypatch.setattr(f"{module}.get_selection_input", lambda *a, **k: "2")
+        monkeypatch.setattr(f"{module}.get_confirm", lambda *a, **k: True)
+        monkeypatch.setattr(f"{module}.Logger.print_dialog", lambda *a, **k: None)
+
+        result = service.install(interactive=True, create_example_cfg=False)
+
+        assert result is True
+        assert "moonraker" in removed_instances
+        assert "klipper" in removed_instances
+        assert "klipper-2" in removed_instances
+        assert not data1.exists()
+        assert not data2.exists()
+        assert len(patched_install_deps["klipper_create"]) == 1
+        assert patched_install_deps["klipper_create"][0].suffix == ""
