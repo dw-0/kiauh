@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import shutil
 import time
+import re
 from pathlib import Path
 from subprocess import CalledProcessError, run
 from typing import List
@@ -39,7 +40,7 @@ from utils.common import (
     get_install_status,
 )
 from utils.git_utils import (
-    get_current_branch,
+    get_local_commit,
     git_clone_wrapper,
     git_pull_wrapper,
 )
@@ -179,16 +180,16 @@ def get_crowsnest_status() -> ComponentStatus:
 
 def get_crowsnest_version() -> int:
     """
-    Get the current major version. Starting with v5 the default branch will be named
-    after the major version.
-    :return: Current major version
+    Get the current major version from the Git version description.
+    :return: Current major version, or 0 if unknown.
     """
-    version = get_current_branch(CROWSNEST_DIR)
-    if version is None:
+    version = get_local_commit(CROWSNEST_DIR)
+
+    if not version:
         return 0
-    if version == "master":
-        return 4
-    return int(version.removeprefix("v"))
+
+    match = re.match(r"^v?(\d+)\.\d+\.\d+(?:-|$)", version)
+    return int(match.group(1)) if match else 0
 
 
 def install_crowsnest_packages() -> None:
