@@ -9,12 +9,13 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, List
 
 import pytest
-from components.webui_client import client_utils
+from components.webui_client import MODULE_PATH, client_utils
 from components.webui_client.base_data import WebClientType
 from components.webui_client.client_utils import (
     backup_client_config_data,
@@ -410,3 +411,44 @@ class TestGetExistingClients:
         )
 
         assert get_existing_clients() == []
+
+
+class TestNginxWebcamTemplate:
+    @pytest.mark.parametrize(
+        "location, upstream",
+        [
+            ("/webcam/", "mjpgstreamer1"),
+            ("/webcam2/", "mjpgstreamer2"),
+            ("/webcam3/", "mjpgstreamer3"),
+            ("/webcam4/", "mjpgstreamer4"),
+        ],
+    )
+    def test_webcam_locations_enable_websocket_proxy(
+        self, location: str, upstream: str
+    ) -> None:
+        template = MODULE_PATH.joinpath("assets/nginx_cfg").read_text(encoding="utf-8")
+        pattern = rf"location {re.escape(location)} \{{([^}}]+)\}}"
+        match = re.search(pattern, template)
+        assert match is not None, f"Missing location block for {location}"
+
+        block = match.group(1)
+        expected_directives = [
+            f"proxy_pass http://{upstream}/;",
+            "proxy_http_version 1.1;",
+            "proxy_set_header Upgrade $http_upgrade;",
+            "proxy_set_header Connection $connection_upgrade;",
+            "proxy_set_header Host $http_host;",
+            "proxy_set_header X-Real-IP $remote_addr;",
+            "proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+            "proxy_read_timeout 86400;",
+        ]
+        for directive in expected_directives:
+            assert directive in block
+
+    def test_common_vars_defines_connection_upgrade_map(self) -> None:
+        common_vars = MODULE_PATH.joinpath("assets/common_vars.conf").read_text(
+            encoding="utf-8"
+        )
+        assert "map $http_upgrade $connection_upgrade" in common_vars
+        assert "default upgrade;" in common_vars
+        assert "'' close;" in common_vars
