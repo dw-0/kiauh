@@ -1,0 +1,15 @@
+{
+  "metadata": {
+    "index": 18,
+    "module": "chopper_autotune_extension",
+    "maintained_by": "anton-vinogradov",
+    "display_name": "Chopper Autotune",
+    "description": [
+      "Tune TMC chopper settings using vibration measured by a toolhead accelerometer. Compare settings at several speeds before saving.",
+      "Chopper skips motors managed by Klipper TMC Autotune when saving.",
+      "Requires Python 3.9+ and one idle printer with Klipper and Moonraker."
+    ],
+    "repo": "https://github.com/anton-vinogradov/chopper-autotune",
+    "updates": true
+  }
+}
