@@ -148,6 +148,20 @@ cd ~ && git clone https://github.com/dw-0/kiauh.git
   number into the "Perform action"
   prompt and confirm by hitting ENTER.
 
+### Happy Hare Console
+
+Choose **Extensions → Happy Hare Console → Install** on a printer with
+Happy Hare 4.3.0 or later, Moonraker and nginx. If you have multiple
+Moonraker instances, select the printer to connect to. The
+[Console installer](https://github.com/moggieuk/Happy-Hare-Console)
+downloads the stable release, sets up a separate nginx site starting at
+port 8090 and prints its address. It asks before reloading nginx and
+restarting Moonraker.
+
+Use the update manager in Mainsail or Fluidd for updates. **Remove** in
+the same KIAUH submenu removes the Console, its site and its update entry.
+Both installation and removal fetch the installer from GitHub.
+
 <hr>
 
 <h2 align="center">❗ Notes ❗</h2>
