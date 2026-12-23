@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from subprocess import CalledProcessError
 
 from core.logger import DialogType, Logger
@@ -44,7 +46,7 @@ class HappyHareExtension(BaseExtension):
                 git_clone_wrapper(HAPPY_HARE_REPO, HAPPY_HARE_DIR)
             if not self._is_supported_version():
                 return
-            self._run_installer("-z", "-f", "--last")
+            self._restore_links()
         except (GitException, CalledProcessError, OSError) as e:
             Logger.print_error(f"Error during Happy Hare installation:\n{e}")
             return
@@ -71,7 +73,7 @@ class HappyHareExtension(BaseExtension):
             git_pull_wrapper(HAPPY_HARE_DIR)
             if not self._is_supported_version():
                 return
-            self._run_installer("-z", "-f", "--last")
+            self._restore_links()
         except (CalledProcessError, OSError) as e:
             Logger.print_error(f"Error during Happy Hare update:\n{e}")
             return
@@ -120,6 +122,25 @@ class HappyHareExtension(BaseExtension):
             ["Happy Hare successfully removed!"],
             center_content=True,
         )
+
+    def _restore_links(self) -> None:
+        # Match install.sh's guess_klipper_config_home before recovery.
+        config_home = Path("/usr/data/printer_data/config")
+        if os.environ.get("TESTDIR"):
+            config_home = Path(os.environ["TESTDIR"]) / "printer_data/config"
+        elif os.environ.get("CONFIG_KLIPPER_CONFIG_HOME"):
+            config_home = Path(os.environ["CONFIG_KLIPPER_CONFIG_HOME"])
+        elif not config_home.is_dir():
+            config_home = Path.home() / "printer_data/config"
+
+        # --last can replace the active MMU directory with an older backup.
+        # Only recover from a live installation into an unconfigured checkout.
+        options = ["-z", "-f"]
+        if (config_home / "mmu/.mmu_config").is_file() and not any(
+            HAPPY_HARE_DIR.glob(".mmu_config*")
+        ):
+            options.append("--last")
+        self._run_installer(*options)
 
     def _run_installer(self, *options: str) -> None:
         run(
