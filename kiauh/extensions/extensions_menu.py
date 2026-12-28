@@ -22,6 +22,7 @@ from core.menus.base_menu import BaseMenu
 from core.types.color import Color
 from extensions import EXTENSION_ROOT, GITHUB_ISSUES_URL
 from extensions.base_extension import BaseExtension
+from extensions.nginx_site import NginxSite
 
 
 # noinspection PyUnusedLocal
@@ -93,7 +94,7 @@ class ExtensionsMenu(BaseMenu):
                     ext_dict[index] = ext_instance
 
             except (
-                IOError,
+                OSError,
                 json.JSONDecodeError,
                 ImportError,
                 TypeError,
@@ -147,12 +148,17 @@ class ExtensionSubmenu(BaseMenu):
         )
 
     def set_options(self) -> None:
-        self.options["1"] = Option(self.extension.install_extension)
+        self.options = {"1": Option(self.extension.install_extension)}
         if self.extension.metadata.get("updates"):
             self.options["2"] = Option(self.extension.update_extension)
             self.options["3"] = Option(self.extension.remove_extension)
         else:
             self.options["2"] = Option(self.extension.remove_extension)
+
+        if isinstance(self.extension, NginxSite):
+            self.options[str(len(self.options) + 1)] = Option(
+                self.extension.change_listen_port
+            )
 
     def print_menu(self) -> None:
         line_width = 53
@@ -207,6 +213,15 @@ class ExtensionSubmenu(BaseMenu):
             menu += "║ 3) Remove                                             ║\n"
         else:
             menu += "║ 2) Remove                                             ║\n"
+        if isinstance(self.extension, NginxSite):
+            try:
+                port = self.extension.current_port()
+            except (OSError, ValueError) as exc:
+                Logger.print_warn(str(exc))
+                port = None
+            index = 4 if self.extension.metadata.get("updates") else 3
+            label = f"{index}) Reconfigure Listen Port (Current: {port or 'N/A'})"
+            menu += f"║ {label:<53} ║\n"
         menu += "╟───────────────────────────────────────────────────────╢\n"
 
         print(menu, end="")

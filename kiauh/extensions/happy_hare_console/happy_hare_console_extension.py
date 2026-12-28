@@ -15,8 +15,11 @@ from subprocess import CalledProcessError, run
 from tempfile import TemporaryDirectory
 
 from components.moonraker.moonraker import Moonraker
+from core.constants import NGINX_SITES_AVAILABLE
 from core.logger import Logger
 from extensions.base_extension import BaseExtension
+from extensions.nginx_site import NginxSite, disable_default_site, has_default_site
+from utils.common import check_install_dependencies
 from utils.git_utils import GitException, git_clone_wrapper
 from utils.input_utils import get_confirm, get_number_input
 from utils.instance_utils import get_instances
@@ -24,7 +27,14 @@ from utils.instance_utils import get_instances
 UPDATE_SECTION = "[update_manager happy-hare-console]"
 
 
-class HappyHareConsoleExtension(BaseExtension):
+class HappyHareConsoleExtension(NginxSite, BaseExtension):
+    site = NGINX_SITES_AVAILABLE / "happy-hare-console"
+    default_port = 8090
+
+    def _apply_port(self, port: int) -> None:
+        # The Console installer manages both the nginx site and Mainsail link.
+        self._run_installer(remove=False, reconfigure_port=port)
+
     def install_extension(self, **kwargs) -> None:
         self._run_installer(remove=False)
 
@@ -36,7 +46,9 @@ class HappyHareConsoleExtension(BaseExtension):
         ):
             self._run_installer(remove=True)
 
-    def _run_installer(self, remove: bool) -> None:
+    def _run_installer(
+        self, remove: bool, *, reconfigure_port: int | None = None
+    ) -> None:
         try:
             instance = self._select_moonraker(remove)
             if instance is None and not remove:
@@ -50,13 +62,41 @@ class HappyHareConsoleExtension(BaseExtension):
                 options.extend(["-m", str(instance.port or 7125)])
                 Logger.print_info(f"Using {instance.cfg_file}")
 
+            if reconfigure_port is not None:
+                options = ["-y", "-p", str(reconfigure_port), *options]
+            elif not remove:
+                port = self.select_port(self.current_port())
+                if port is None:
+                    return
+                options.extend(["-p", str(port)])
+                # Installing nginx can enable a default site on port 80.
+                check_install_dependencies({"nginx"})
+
             # Keep source separate from the web root managed by Moonraker.
-            # The installer prompts before sudo and prints the actual site URL.
+            # The installer prints the actual site URL, including any port fallback.
             with TemporaryDirectory() as tmp:
                 checkout = Path(tmp) / "Happy-Hare-Console"
                 git_clone_wrapper(self.metadata["repo"] + ".git", checkout)
-                run(["sh", "install.sh", *options], cwd=checkout, env=env, check=True)
-        except (GitException, CalledProcessError, OSError) as exc:
+                command = ["sh", "install.sh", *options]
+                if remove or not has_default_site():
+                    run(command, cwd=checkout, env=env, check=True)
+                    return
+
+                # install.sh checks nginx ports before asking for confirmation.
+                # Confirm here first so cancellation leaves the default site enabled.
+                if reconfigure_port is None:
+                    if not get_confirm(
+                        "Disable the default nginx site, install the Console and reload services?",
+                        default_choice=False,
+                        allow_go_back=True,
+                    ):
+                        return
+                    command.insert(2, "-y")
+                with disable_default_site():
+                    run(command, cwd=checkout, env=env, check=True)
+                    if not self.site.is_file():
+                        raise OSError("Console installer did not create the nginx site")
+        except (GitException, CalledProcessError, OSError, ValueError) as exc:
             Logger.print_error(f"Happy Hare Console installer failed:\n{exc}")
 
     @staticmethod

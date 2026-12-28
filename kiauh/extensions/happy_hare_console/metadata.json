@@ -5,7 +5,7 @@
         "maintained_by": "moggieuk",
         "display_name": "Happy Hare Console",
         "description": [
-            "Monitor and control your MMU alongside Mainsail or Fluidd. Requires Happy Hare 4.3.0+, Moonraker and nginx.",
+            "Monitor and control your MMU. Requires Happy Hare 4.3.0+ and Moonraker. KIAUH installs nginx if needed.",
             "Use Moonraker's update manager for Console updates."
         ],
         "repo": "https://github.com/moggieuk/Happy-Hare-Console",
