@@ -1,0 +1,16 @@
+{
+  "metadata": {
+    "index": 19,
+    "module": "sailhand_extension",
+    "maintained_by": "freakydude",
+    "display_name": "Sailhand",
+    "description": [
+      "Touch UI for Klipper on the display of the printer host. A native app, no desktop or browser needed.",
+      "- Files, print, motion, temperatures, macros, console",
+      "- Happy Hare, AFC, tool changers and Spoolman",
+      "- Needs Debian 12, Ubuntu 22.04 or newer"
+    ],
+    "repo": "https://github.com/freakydude/sailhand",
+    "updates": true
+  }
+}
