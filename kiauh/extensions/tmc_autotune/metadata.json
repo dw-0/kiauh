@@ -2,7 +2,7 @@
   "metadata": {
     "index": 13,
     "module": "tmc_autotune_extension",
-    "maintained_by": "theogayar",
+    "maintained_by": "togllrd",
     "display_name": "Klipper TMC Autotune",
     "description": [
       "Klipper extension for automatic configuration and tuning of TMC drivers."
