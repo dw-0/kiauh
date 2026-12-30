@@ -1,9 +1,12 @@
 # ======================================================================= #
 #  Copyright (C) 2020 - 2026 Dominik Willner <dev.dw-0@proton.me>         #
-#  Copyright (C) 2026 Théo Gaillard <theo.gayar@gmail.com>                #
+#  Copyright (C) 2026 Théo Gaillard <theo.c.gaillard@gmail.com>           #
 #                                                                         #
 #  This file is part of KIAUH - Klipper Installation And Update Helper    #
 #  https://github.com/dw-0/kiauh                                          #
+#                                                                         #
+#  It integrates Klipper TMC Autotune:                                    #
+#  https://github.com/andrewmcgr/klipper_tmc_autotune                     #
 #                                                                         #
 #  This file may be distributed under the terms of the GNU GPLv3 license  #
 # ======================================================================= #
